@@ -165,21 +165,32 @@ class GattTransport internal constructor(
     override fun write(bytes: ByteArray) {
         if (isClosed) throw IOException("closed")
         for (part in chunk(bytes, mtu)) {
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(notificationTimeoutMs)
-            while (!startNotification(part)) {
-                if (System.nanoTime() >= deadline) throw IOException("GATT notification could not be queued")
-                Thread.sleep(10)
+            var attempt = 0
+            while (true) {
+                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(notificationTimeoutMs)
+                while (!startNotification(part)) {
+                    if (System.nanoTime() >= deadline) throw IOException("GATT notification could not be queued")
+                    Thread.sleep(10)
+                }
+                val status = sent.poll(notificationTimeoutMs, TimeUnit.MILLISECONDS)
+                if (isClosed) throw IOException("closed")
+                if (status == null) {
+                    // Android took the chunk but never confirmed it: go on, as this pipe always did (ending the session for a lost
+                    // callback costs a reconnect and a sync). A stack that is really stuck refuses the next chunk above.
+                    Log.w(TAG, "gatt notify ack timeout")
+                    missedCompletion()
+                    break
+                }
+                if (status in DELIVERED) break
+                // MediaTek BLE stacks can return GATT_INTERNAL_ERROR (129) transiently under heavy bulk TX; back off and retry.
+                if (status == 129 && attempt < 5) {
+                    attempt++
+                    Log.w(TAG, "gatt notify transient status 129; retrying ($attempt/5)")
+                    Thread.sleep(50L * attempt)
+                    continue
+                }
+                throw IOException("GATT notification failed (status $status)")
             }
-            val status = sent.poll(notificationTimeoutMs, TimeUnit.MILLISECONDS)
-            if (isClosed) throw IOException("closed")
-            if (status == null) {
-                // Android took the chunk but never confirmed it: go on, as this pipe always did (ending the session for a lost
-                // callback costs a reconnect and a sync). A stack that is really stuck refuses the next chunk above.
-                Log.w(TAG, "gatt notify ack timeout")
-                missedCompletion()
-                continue
-            }
-            if (status !in DELIVERED) throw IOException("GATT notification failed (status $status)")
         }
     }
 

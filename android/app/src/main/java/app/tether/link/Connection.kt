@@ -129,6 +129,7 @@ class Connection(val transport: Transport, private val keys: Keys, private val l
                 // Start the pause after the call state goes out, even if a slow record held up the ring.
                 if (it.pauseBulkAfter) bulkPausedUntil = SystemClock.elapsedRealtime() + CALL_SETUP_BULK_PAUSE_MS
                 if (it.audio) audioDelay.written((System.nanoTime() - it.atNs) / 1e6)
+                else if (it.bulk && transport.label == "gatt") Thread.sleep(5)
             }
         } catch (e: Exception) {
             close("write failed: ${e.message}")
