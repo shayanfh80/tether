@@ -22,25 +22,25 @@ object HelperLife {
      * Status `helper.why` while the helper is not running: "wifi" when it cannot start because the phone has no Wi-Fi
      * and so Android has turned Wireless debugging off ([adbWifi]; Android 11+, TCP debugging not set up); null otherwise.
      */
-    fun why(running: Boolean, sdk: Int, wifi: Boolean, adbWifi: Boolean, legacy: Boolean): String? =
+    fun why(running: Boolean, sdk: Int, wifi: Boolean, adbWifi: Boolean, legacy: Boolean, root: Boolean = false): String? =
         // Not [adbWifi]: Samsung keeps the Wireless debugging setting on while Wi-Fi is off (Galaxy A54, 2026-11-28), and
-        // without Wi-Fi it cannot be reached either way.
-        if (!running && ConnectOrder.tlsSupported(sdk) && !wifi && !legacy) "wifi" else null
+        // without Wi-Fi it cannot be reached either way. Rooted devices launch the helper via su without Wi-Fi/adbd.
+        if (!running && !root && ConnectOrder.tlsSupported(sdk) && !wifi && !legacy) "wifi" else null
 
     /**
      * Status `helper.needsWifi`: the running helper stops when the phone leaves Wi-Fi, because only Wireless debugging
-     * keeps adbd up ([usbDebugging] off).
+     * keeps adbd up ([usbDebugging] off). Never true when launched via root (`su`), which runs outside adbd's cgroup.
      */
-    fun needsWifi(running: Boolean, sdk: Int, usbDebugging: Boolean): Boolean =
-        running && ConnectOrder.tlsSupported(sdk) && !usbDebugging
+    fun needsWifi(running: Boolean, sdk: Int, usbDebugging: Boolean, root: Boolean = false): Boolean =
+        running && !root && ConnectOrder.tlsSupported(sdk) && !usbDebugging
 
     /**
      * Status `helper.stopsOnUnplug`: the running helper lives in an adbd that unplugging the USB cable restarts (a
      * [samsung] phone, the cable in), and the phone is off Wi-Fi, so the helper could not start again afterwards.
      * TCP debugging ([legacy]) does not help: adbd restarts all the same, but then it is reachable again.
      */
-    fun stopsOnUnplug(running: Boolean, sdk: Int, usbDebugging: Boolean, usbConnected: Boolean, wifi: Boolean, samsung: Boolean, legacy: Boolean): Boolean =
-        running && ConnectOrder.tlsSupported(sdk) && usbDebugging && usbConnected && !wifi && samsung && !legacy
+    fun stopsOnUnplug(running: Boolean, sdk: Int, usbDebugging: Boolean, usbConnected: Boolean, wifi: Boolean, samsung: Boolean, legacy: Boolean, root: Boolean = false): Boolean =
+        running && !root && ConnectOrder.tlsSupported(sdk) && usbDebugging && usbConnected && !wifi && samsung && !legacy
 
     /**
      * Status `helper.noCallAudio`: "wifi" while a call is ringing, dialing or going on ([callGoing]) whose audio would be

@@ -30,6 +30,7 @@ android {
         targetSdk = 36
         versionCode = tetherVersionCode
         versionName = tetherVersion
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {

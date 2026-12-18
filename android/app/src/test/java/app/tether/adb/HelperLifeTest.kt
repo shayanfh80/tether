@@ -53,4 +53,10 @@ class HelperLifeTest {
         assertNull("this phone's calls are not bridged", HelperLife.noCallAudio(true, false, "wifi", "blocked", true))
         assertNull("call audio never set up", HelperLife.noCallAudio(true, false, "wifi", "full", false))
     }
+
+    @Test fun rootedHelperNeedsNoWifiOrUsbDebugging() {
+        assertNull(HelperLife.why(running = false, sdk = 36, wifi = false, adbWifi = false, legacy = false, root = true))
+        assertFalse(HelperLife.needsWifi(running = true, sdk = 36, usbDebugging = false, root = true))
+        assertFalse(HelperLife.stopsOnUnplug(running = true, sdk = 36, usbDebugging = true, usbConnected = true, wifi = false, samsung = true, legacy = false, root = true))
+    }
 }

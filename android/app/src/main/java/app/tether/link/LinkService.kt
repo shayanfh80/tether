@@ -34,8 +34,14 @@ class LinkService : Service() {
     override fun onCreate() {
         super.onCreate()
         app = application as TetherApp
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_LINK, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        else startForeground(NOTIF_LINK, notification())   // Android 8-9: no service types
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_LINK, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            else startForeground(NOTIF_LINK, notification())   // Android 8-9: no service types
+        } catch (e: SecurityException) {
+            Log.w(TAG, "foreground service permission missing: ${e.message}")
+            stopSelf()
+            return
+        }
         running = this
         app.hub.startBackground()
         app.hub.addListener(uiListener)

@@ -151,8 +151,72 @@ class Adb private constructor(private val ctx: Context) : AbsAdbConnectionManage
             false
         }
 
+        @Volatile private var rootChecked = false
+        @Volatile private var rootGranted = false
+
+        private fun sysProp(name: String): String = runCatching {
+            Class.forName("android.os.SystemProperties")
+                .getMethod("get", String::class.java, String::class.java)
+                .invoke(null, name, "") as? String ?: ""
+        }.getOrDefault("")
+
+        /** True when an `su` binary exists on the device (Magisk, KernelSU, APatch, or LineageOS su). */
+        fun hasSuBinary(): Boolean {
+            val dirs = (System.getenv("PATH")?.split(':') ?: emptyList()) +
+                listOf("/system/bin", "/system/xbin", "/sbin", "/debug_ramdisk", "/data/adb/ksu/bin", "/data/adb/ap/bin")
+            return dirs.any { it.isNotEmpty() && runCatching { File(it, "su").canExecute() }.getOrDefault(false) }
+        }
+
+        /** Runs [cmd] as root through `su`; returns stdout+stderr on exit 0, or null on failure/timeout. */
+        fun runAsRoot(cmd: String, timeoutSec: Long = 10): String? = runCatching {
+            val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+            val out = StringBuilder()
+            val reader = Thread {
+                runCatching { p.inputStream.bufferedReader().forEachLine { out.appendLine(it) } }
+            }.apply { isDaemon = true; start() }
+            if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {
+                p.destroyForcibly()
+                return null
+            }
+            reader.join(500)
+            out.toString().takeIf { p.exitValue() == 0 }
+        }.getOrNull()
+
+        /**
+         * Whether `su` grants uid=0 to this app. Cached once granted so repeated status checks do not fork `su`;
+         * never called unless [hasSuBinary] is true.
+         */
+        fun hasRootAccess(refresh: Boolean = false): Boolean {
+            if (rootGranted && !refresh) return true
+            if (!hasSuBinary()) return false
+            if (rootChecked && !refresh) return rootGranted
+            val ok = runAsRoot("id", timeoutSec = 5)?.contains("uid=0") == true
+            rootChecked = true
+            rootGranted = ok
+            return ok
+        }
+
+        /** Whether `adb` appears in comma-separated USB config properties or `adbd` service is running. */
+        private fun usbDebuggingFromProps(): Boolean {
+            if (sysProp("init.svc.adbd") == "running") return true
+            return listOf("sys.usb.config", "persist.sys.usb.config", "sys.usb.state").any { prop ->
+                sysProp(prop).split(',').any { it.trim() == "adb" }
+            }
+        }
+
         /** USB debugging is on: then adbd, and the helper it started, keep running when Wi-Fi goes (HelperLife). */
-        fun usbDebugging(ctx: Context) = Settings.Global.getInt(ctx.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        fun usbDebugging(ctx: Context): Boolean {
+            val globalOn = runCatching {
+                Settings.Global.getInt(ctx.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+            }.getOrDefault(false)
+            if (globalOn) return true
+            // LineageOS / Android 17 may restrict or desync Settings.Global.ADB_ENABLED for non-system apps.
+            if (usbDebuggingFromProps()) return true
+            if (rootGranted || (hasSuBinary() && hasRootAccess())) {
+                if (runAsRoot("settings get global adb_enabled", timeoutSec = 3)?.trim() == "1") return true
+            }
+            return false
+        }
 
         /** Android's sticky USB state broadcast (UsbManager.ACTION_USB_STATE, hidden in the SDK). */
         const val USB_STATE = "android.hardware.usb.action.USB_STATE"
@@ -167,12 +231,17 @@ class Adb private constructor(private val ctx: Context) : AbsAdbConnectionManage
 
         /**
          * Turns USB debugging on so the helper outlives Wi-Fi (issues #26, #29). Only on the user's tap: it is a
-         * developer setting some banking apps refuse to run with. Needs WRITE_SECURE_SETTINGS.
+         * developer setting some banking apps refuse to run with. Needs WRITE_SECURE_SETTINGS or root (`su`).
          */
-        fun enableUsbDebugging(ctx: Context): Boolean = try {
-            Settings.Global.putInt(ctx.contentResolver, Settings.Global.ADB_ENABLED, 1)
-        } catch (e: SecurityException) {
-            false
+        fun enableUsbDebugging(ctx: Context): Boolean {
+            val ok = runCatching {
+                Settings.Global.putInt(ctx.contentResolver, Settings.Global.ADB_ENABLED, 1)
+            }.getOrDefault(false)
+            if (ok) return true
+            if (hasSuBinary() && hasRootAccess()) {
+                return runAsRoot("settings put global adb_enabled 1", timeoutSec = 5) != null
+            }
+            return false
         }
 
         /** The phone is on a Wi-Fi network (Wireless debugging runs only then); also behind a VPN or mobile-data default. */
@@ -199,6 +268,26 @@ class Adb private constructor(private val ctx: Context) : AbsAdbConnectionManage
             // Scheduled texts on time: exact alarms ("Alarms & reminders", off by default from Android 14).
             sb.append(allowExactAlarms(ctx))
             return sb.toString()
+        }
+
+        /** Grants required permissions and app-ops directly via root (`su`), bypassing Wireless debugging pairing. */
+        fun bootstrapWithRoot(ctx: Context): Boolean {
+            if (!hasRootAccess()) return false
+            val pkg = ctx.packageName
+            val perms = listOf(
+                "WRITE_SECURE_SETTINGS", "READ_SMS", "RECEIVE_SMS", "SEND_SMS",
+                "READ_CONTACTS", "WRITE_CONTACTS", "READ_CALL_LOG", "WRITE_CALL_LOG",
+                "READ_PHONE_STATE", "READ_PHONE_NUMBERS", "CALL_PHONE", "ANSWER_PHONE_CALLS"
+            ) + (if (Build.VERSION.SDK_INT >= 31) listOf("BLUETOOTH_CONNECT", "BLUETOOTH_ADVERTISE") else emptyList()) +
+                (if (Build.VERSION.SDK_INT >= 33) listOf("POST_NOTIFICATIONS") else emptyList())
+            val cmds = buildString {
+                for (p in perms) append("pm grant $pkg android.permission.$p 2>/dev/null; ")
+                append("cmd deviceidle whitelist +$pkg 2>/dev/null; ")
+                append("appops set $pkg WRITE_SMS allow 2>/dev/null; ")
+                if (Build.VERSION.SDK_INT >= 31) append("appops set $pkg SCHEDULE_EXACT_ALARM allow 2>/dev/null; ")
+                append("echo ok")
+            }
+            return runAsRoot(cmds, timeoutSec = 15)?.contains("ok") == true
         }
 
         /** Scheduled texts on time: exact alarms ("Alarms & reminders", off by default from Android 14), through adb. */
