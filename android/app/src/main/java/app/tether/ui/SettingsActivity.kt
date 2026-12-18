@@ -11,6 +11,7 @@ import app.tether.audio.UplinkPreference.Method
 import app.tether.helper.CallAudio
 import app.tether.helper.LocalMutes
 import app.tether.helper.MicPath
+import app.tether.link.BlePeripheral
 import app.tether.link.Hub
 import app.tether.telecom.CallRegistry
 import app.tether.update.UpdateUi
@@ -43,10 +44,10 @@ class SettingsActivity : Screen() {
 
         val bt = card()
         header(bt, getString(R.string.ui_bt_transport))
-        val gattOn = app.tether.link.BlePeripheral.forceGatt(this)
+        val gattOn = BlePeripheral.forceGatt(this)
         row(bt, null, Tone.NEUTRAL, getString(R.string.ui_force_gatt), getString(R.string.ui_force_gatt_sub),
             end = toggle(gattOn, getString(R.string.ui_force_gatt)) { on ->
-                app.tether.link.BlePeripheral.setForceGatt(this, on)
+                BlePeripheral.setForceGatt(this, on)
                 android.widget.Toast.makeText(this, R.string.ui_force_gatt_restart, android.widget.Toast.LENGTH_SHORT).show()
             })
 
