@@ -68,18 +68,20 @@ object CallAudio {
      */
     const val MIN_SDK_AUDIO = 30
     const val FULL_SDK_AUDIO = 33
-    val captureMethods: List<String> get() = captureMethodsFor(Build.VERSION.SDK_INT)
-    val injectMethods: List<String> get() = injectMethodsFor(Build.VERSION.SDK_INT, unwired = { uplinkUnwired }) { interceptInjectDead }
+    val captureMethods: List<String> get() = captureMethodsFor(Build.VERSION.SDK_INT, mediatek = silence == Silence.MEDIATEK)
+    val injectMethods: List<String> get() = injectMethodsFor(Build.VERSION.SDK_INT, unwired = { uplinkUnwired }, mediatek = silence == Silence.MEDIATEK) { interceptInjectDead }
 
-    /** [captureMethods] on Android [sdk], best first. */
-    fun captureMethodsFor(sdk: Int): List<String> = when {
+    /** [captureMethods] on Android [sdk], best first. On MediaTek, `intercept` often yields silence, so try `voice_downlink`/`voice_call` first. */
+    fun captureMethodsFor(sdk: Int, mediatek: Boolean = false): List<String> = when {
+        sdk >= FULL_SDK_AUDIO && mediatek -> listOf("voice_downlink", "voice_call", "telephony_rx", "intercept")
         sdk >= FULL_SDK_AUDIO -> listOf("intercept", "voice_downlink", "telephony_rx", "voice_call")
         sdk >= MIN_SDK_AUDIO -> listOf("voice_downlink", "voice_call", "telephony_rx")
         else -> emptyList()
     }
 
     /** [injectMethods] on Android [sdk], best first; [interceptDead] is asked only on 13+, [unwired] on 11+. */
-    fun injectMethodsFor(sdk: Int, unwired: () -> Boolean = { false }, interceptDead: () -> Boolean): List<String> = when {
+    fun injectMethodsFor(sdk: Int, unwired: () -> Boolean = { false }, mediatek: Boolean = false, interceptDead: () -> Boolean): List<String> = when {
+        sdk >= FULL_SDK_AUDIO && mediatek -> UplinkRoutes.injectOrder(listOf("telephony_tx", "policy_mix", "intercept"), interceptDead(), unwired())
         sdk >= FULL_SDK_AUDIO -> UplinkRoutes.injectOrder(listOf("intercept", "telephony_tx", "policy_mix"), interceptDead(), unwired())
         sdk >= MIN_SDK_AUDIO -> if (unwired()) emptyList() else listOf("telephony_tx")
         else -> emptyList()

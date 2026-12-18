@@ -41,6 +41,15 @@ class SettingsActivity : Screen() {
         row(up, null, Tone.NEUTRAL, getString(R.string.ui_daily_check),
             end = toggle(updater.daily, getString(R.string.ui_daily_check)) { on -> updater.daily = on })
 
+        val bt = card()
+        header(bt, getString(R.string.ui_bt_transport))
+        val gattOn = app.tether.link.BlePeripheral.forceGatt(this)
+        row(bt, null, Tone.NEUTRAL, getString(R.string.ui_force_gatt), getString(R.string.ui_force_gatt_sub),
+            end = toggle(gattOn, getString(R.string.ui_force_gatt)) { on ->
+                app.tether.link.BlePeripheral.setForceGatt(this, on)
+                android.widget.Toast.makeText(this, R.string.ui_force_gatt_restart, android.widget.Toast.LENGTH_SHORT).show()
+            })
+
         val lang = card()
         header(lang, getString(R.string.ui_language))
         val current = Language.get(this)

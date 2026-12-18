@@ -303,6 +303,10 @@
     <string name="ui_call_screen_sub">While a call rings or is on the iPhone. The call notification, with Answer and Decline, stays either way.</string>
     <string name="ui_updates">Updates</string>
     <string name="ui_daily_check">Check for updates once a day</string>
+    <string name="ui_bt_transport">Bluetooth transport</string>
+    <string name="ui_force_gatt">Use GATT instead of L2CAP</string>
+    <string name="ui_force_gatt_sub">Fixes L2CAP stream drops, audio overflow and stuck sync on MediaTek phones.</string>
+    <string name="ui_force_gatt_restart">Restart Tether or toggle Bluetooth to apply.</string>
     <string name="ui_help">Help and diagnostics</string>
     <string name="ui_not_set_up">not set up</string>
     <string name="ui_pair_again">Pair again</string>

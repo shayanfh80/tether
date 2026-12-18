@@ -33,11 +33,30 @@ import java.util.concurrent.ConcurrentHashMap
 @SuppressLint("MissingPermission")
 class BlePeripheral(private val ctx: Context, private val onTransport: (Transport) -> Unit) {
     companion object {
+        const val PREF_FORCE_GATT = "force_gatt"
+
+        /** True on MediaTek SoCs where L2CAP CoC can stall writes or drop (`l2cap stream ended`). */
+        fun isMediaTek(): Boolean {
+            val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MANUFACTURER.lowercase() else ""
+            val hw = Build.HARDWARE.lowercase()
+            return soc.contains("mediatek") || hw.startsWith("mt")
+        }
+
+        fun forceGatt(ctx: Context): Boolean {
+            val prefs = ctx.getSharedPreferences("app", Context.MODE_PRIVATE)
+            return if (prefs.contains(PREF_FORCE_GATT)) prefs.getBoolean(PREF_FORCE_GATT, false)
+            else isMediaTek()
+        }
+
+        fun setForceGatt(ctx: Context, on: Boolean) {
+            ctx.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putBoolean(PREF_FORCE_GATT, on).apply()
+        }
+
         /**
-         * Debug only (`tools/dbg.sh l2cap off`): no L2CAP listener, so clients link over GATT (comparing transports).
-         * Switches itself off after [TestGuards.ONLY_MS] ([TestGuards.noL2capActive]).
+         * Debug only (`tools/dbg.sh l2cap off`) or persistent GATT-only mode ([forceGatt]): no L2CAP listener,
+         * so clients link over GATT (reliable flow-controlled writes on MediaTek).
          */
-        fun noL2cap(ctx: Context): Boolean = TestGuards.noL2capActive(
+        fun noL2cap(ctx: Context): Boolean = forceGatt(ctx) || TestGuards.noL2capActive(
             ctx.getSharedPreferences("debug", Context.MODE_PRIVATE).getLong(NO_L2CAP_AT, 0L), System.currentTimeMillis())
         const val NO_L2CAP_AT = "no_l2cap_at"
 

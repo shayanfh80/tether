@@ -303,6 +303,10 @@
     <string name="ui_call_screen_sub">وقتی تماس زنگ می‌خورد یا روی آیفون است. اعلان تماس، با «پاسخ» و «رد»، در هر حال می‌ماند.</string>
     <string name="ui_updates">به‌روزرسانی</string>
     <string name="ui_daily_check">بررسی روزانهٔ به‌روزرسانی</string>
+    <string name="ui_bt_transport">انتقال بلوتوث</string>
+    <string name="ui_force_gatt">استفاده از GATT به‌جای L2CAP</string>
+    <string name="ui_force_gatt_sub">رفع قطع‌شدن L2CAP، سرریز صدا و گیرکردن همگام‌سازی در گوشی‌های مدیاتک.</string>
+    <string name="ui_force_gatt_restart">برای اعمال، برنامه را ببندید و باز کنید یا بلوتوث را خاموش و روشن کنید.</string>
     <string name="ui_help">راهنما و عیب‌یابی</string>
     <string name="ui_not_set_up">راه‌اندازی نشده</string>
     <string name="ui_pair_again">جفت کردن دوباره</string>
