@@ -228,8 +228,17 @@ object HelperMain {
             // Reuse the address: a just-stopped helper's connections linger in TIME_WAIT on this port.
             val ss = ServerSocket().apply { reuseAddress = true; bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 8) }
             ShellEnv.log("listening on 127.0.0.1:$port")
-            // A helper that died mid-call would leave the phone muted for its next call: always start clean.
+            // A helper that died mid-call would leave the phone muted for its next call: always start clean,
+            // and also restore on SIGTERM (e.g. pkill or app restart).
             CallAudio.restoreLocalCallAudio()
+            Runtime.getRuntime().addShutdownHook(Thread {
+                runCatching {
+                    withAudio {
+                        if (running) stop(CallForward.OffReason.HELPER_STOP)
+                        else CallAudio.restoreLocalCallAudio()
+                    }
+                }
+            })
             // Whether the codec can take the phone's mics out of calls (asks su once; never holds up the app's connect).
             Thread({ CallAudio.probeCodecMic() }, "codec-mic-probe").apply { isDaemon = true }.start()
             // At most a few connections authenticating at once, each with one 2 s deadline for the whole exchange

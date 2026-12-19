@@ -962,7 +962,7 @@ object CallAudio {
         // A call-forwarding mode left on (helper crash, restart) silences every later call on this phone.
         runCatching { callFwdOffLeftover() }
         CodecMic.restore()
-        if (VendorKeys.pending()) {
+        if (VendorKeys.pending() || silence == Silence.MEDIATEK) {
             runCatching { restoreKeys(silence).forEach { am.setParameters(it) } }
             VendorKeys.cleared()
         }

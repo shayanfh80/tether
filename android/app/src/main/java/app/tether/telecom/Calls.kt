@@ -329,6 +329,8 @@ class TetherInCallService : InCallService() {
             return
         }
         Log.i(CallRegistry.TAG, "call added state=${CallRegistry.stateName(call.stateCompat())} (${call.stateCompat()}) out=${call.isOutgoing()} handle=${d.handle != null}")
+        val tetherApp = application as TetherApp
+        if (tetherApp.hub.targets(real = true).isEmpty() && !tetherApp.hub.audio.running) tetherApp.clearStaleLocalMute()
         CallRegistry.added(call)
         call.registerCallback(uiCallback)
         showCallUi()
@@ -351,6 +353,7 @@ class TetherInCallService : InCallService() {
     override fun onCallRemoved(call: Call) {
         call.unregisterCallback(uiCallback)
         CallRegistry.removed(call)
+        if (CallRegistry.active().isEmpty()) (application as TetherApp).clearStaleLocalMute()
         // The notification follows the call that is left: a declined waiting call left its Answer / Decline behind.
         showCallUi()
     }

@@ -31,9 +31,13 @@ class SmsRepo(private val ctx: Context) {
 
     fun maxId(): Long = query("_id > ?", arrayOf("0"), "_id DESC", 1).firstOrNull()?.id ?: 0
 
-    /** Messages with id > [since], oldest first. A full sync (since = 0) is capped to the newest [cap]. */
-    fun since(since: Long, cap: Int = 5000): List<Sms> {
-        if (since <= 0) return query(null, null, "_id DESC", cap).reversed()
+    /** Messages with id > [since], oldest first. A full sync (since = 0) is capped to the newest [cap] (and optional [minDateMs]). */
+    fun since(since: Long, cap: Int = 5000, minDateMs: Long = 0L): List<Sms> {
+        if (since <= 0) {
+            val sel = if (minDateMs > 0L) "date >= ?" else null
+            val args = if (minDateMs > 0L) arrayOf(minDateMs.toString()) else null
+            return query(sel, args, "_id DESC", cap).reversed()
+        }
         return query("_id > ?", arrayOf(since.toString()), "_id ASC", cap)
     }
 

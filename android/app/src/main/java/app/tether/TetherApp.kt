@@ -43,7 +43,19 @@ class TetherApp : Application() {
         nm.createNotificationChannel(NotificationChannel(CH_SETUP, getString(R.string.channel_setup), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_FIND, getString(R.string.channel_find), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_MISSED, getString(R.string.channel_missed), NotificationManager.IMPORTANCE_DEFAULT))
+        clearStaleLocalMute()
         ensureLinkService()
+    }
+
+    /** Clears any MediaTek HAL mute or system mic mute left behind by a force-closed bridged call. */
+    fun clearStaleLocalMute() {
+        if (!app.tether.link.BlePeripheral.isMediaTek()) return
+        runCatching {
+            val am = getSystemService(android.media.AudioManager::class.java) ?: return
+            if (am.isMicrophoneMute) am.isMicrophoneMute = false
+            am.setParameters("Set_SpeechCall_DL_Mute=0")
+            am.setParameters("Set_SpeechCall_UL_Mute=0")
+        }
     }
 
     /**

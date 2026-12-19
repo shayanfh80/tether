@@ -93,6 +93,8 @@ class Hub(private val app: TetherApp) : ConnectionListener {
     private val work = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "hub") }
     /** Call-audio control runs apart from sync/status work so it is never queued behind a big sync. */
     private val audioCtl = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "audio-ctl") }
+    /** Outgoing call placement runs on its own thread so dialing from iPhone is never blocked behind SMS/contacts sync. */
+    private val callCtl = Executors.newSingleThreadExecutor { r -> Thread(r, "call-ctl") }
     /** A text being sent: for a client's `sms.send` ([connection], [replyTo]), or a scheduled one ([scheduled]). */
     private class SmsRequest(val connection: Connection?, val replyTo: Int, val parts: SmsParts = SmsParts(),
                              val scheduled: Scheduled? = null)
@@ -401,11 +403,16 @@ class Hub(private val app: TetherApp) : ConnectionListener {
             T.CALL_HOLD -> CallRegistry.hold(m.b.optString("cid"), m.b.optBoolean("on"))
             T.CALL_MUTE -> if (c === audio.target) audio.uplinkMuted = m.b.optBoolean("on")
             T.CALL_DTMF -> m.b.optString("d").firstOrNull()?.let { CallRegistry.dtmf(m.b.optString("cid"), it) }
-            T.CALL_DIAL -> bg {
-                if (!dry(c)) audio.claim(c)
-                val sub = if (m.b.has("sub")) m.b.getInt("sub") else null
-                val err = CallRegistry.dial(app, m.b.optString("num"), sub, dry(c))
-                c.send(Message(T.CALL_DIALED, JSONObject().put("ok", err == null).apply { err?.let { put("err", it) } }, re = m.id))
+            T.CALL_DIAL -> callCtl.execute {
+                try {
+                    if (!dry(c)) audio.claim(c)
+                    val sub = if (m.b.has("sub")) m.b.getInt("sub") else null
+                    val err = CallRegistry.dial(app, m.b.optString("num"), sub, dry(c))
+                    LinkLog.add("dial from ${c.name}: ${err ?: "ok"}")
+                    c.sendUrgent(Message(T.CALL_DIALED, JSONObject().put("ok", err == null).apply { err?.let { put("err", it) } }, re = m.id))
+                } catch (t: Throwable) {
+                    Log.e(TAG, "call.dial failed", t)
+                }
             }
             // Link tab switches on the iPhone: mobile data, Wi-Fi hotspot, Bluetooth tethering (via the helper)
             // and "Share VPN" (Tether's own proxy). The state also says whether a VPN is up on the Android phone.
@@ -520,7 +527,8 @@ class Hub(private val app: TetherApp) : ConnectionListener {
 
     private fun sync(c: Connection, smsSince: Long, callsSince: Long, contactsVersion: String) {
         val t0 = SystemClock.elapsedRealtime()
-        val sms = app.sms.since(smsSince)
+        val minSmsDate = if (smsSince <= 0) System.currentTimeMillis() - 14L * 24 * 60 * 60 * 1000 else 0L
+        val sms = app.sms.since(smsSince, minDateMs = minSmsDate)
         // Small pages on GATT even before a call: once a record starts, audio must wait for it to finish.
         val gatt = c.transport.label == "gatt"
         val weight = if (gatt || audio.running) 1500 else PAGE_WEIGHT
