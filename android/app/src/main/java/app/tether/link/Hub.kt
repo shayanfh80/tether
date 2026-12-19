@@ -292,7 +292,8 @@ class Hub(private val app: TetherApp) : ConnectionListener {
     private fun holdLeFor(c: Connection) {
         if (TestGuards.holdsLe(c.transport.label, c.kind, android.bluetooth.BluetoothAdapter.checkBluetoothAddress(c.transport.address))) {
             app.prefs.edit().putString("central_bt_address", c.transport.address).apply()
-            LinkService.running?.peripheral?.holdLe(c.transport.address)
+            // On MediaTek, holding an idle secondary GATT client (connectGatt) drops the ACL link after ~31.5 s.
+            if (!BlePeripheral.isMediaTek()) LinkService.running?.peripheral?.holdLe(c.transport.address)
         }
     }
 
@@ -527,11 +528,11 @@ class Hub(private val app: TetherApp) : ConnectionListener {
 
     private fun sync(c: Connection, smsSince: Long, callsSince: Long, contactsVersion: String) {
         val t0 = SystemClock.elapsedRealtime()
-        val minSmsDate = if (smsSince <= 0) System.currentTimeMillis() - 14L * 24 * 60 * 60 * 1000 else 0L
+        val minSmsDate = if (smsSince <= 0) System.currentTimeMillis() - 1L * 24 * 60 * 60 * 1000 else 0L
         val sms = app.sms.since(smsSince, minDateMs = minSmsDate)
-        // Small pages on GATT even before a call: once a record starts, audio must wait for it to finish.
+        // Small pages during a call (audio must not wait); larger pages over GATT when idle for fast sync.
         val gatt = c.transport.label == "gatt"
-        val weight = if (gatt || audio.running) 1500 else PAGE_WEIGHT
+        val weight = if (audio.running) 1500 else if (gatt) 4000 else PAGE_WEIGHT
         val smsPages = paginate(sms, weight) { 120 + it.body.length * 3 }
         smsPages.forEachIndexed { i, p ->
             c.send(Message(T.SMS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() })).put("more", i < smsPages.size - 1)), bulk = true)
@@ -542,8 +543,8 @@ class Hub(private val app: TetherApp) : ConnectionListener {
             c.send(Message(T.CALLS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() })).put("more", i < callPages.size - 1)), bulk = true)
         }
         val version = app.contacts.version()
-        // A full snapshot replaces the client's contacts, including any copies made in iPhone Contacts.
-        val contacts = if (version != null && version != contactsVersion) app.contacts.readAll() else null
+        // A full snapshot replaces the client's contacts; omit base64 photos over GATT so sync finishes in seconds.
+        val contacts = if (version != null && version != contactsVersion) app.contacts.readAll(withPhotos = !gatt) else null
         if (contacts != null) {
             val pages = paginate(contacts, weight) { it.weight() }
             pages.forEachIndexed { i, p ->
@@ -576,7 +577,7 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         val sr = idRanges(sms); val cr = idRanges(calls)
         // ≤ ~2 × 1400 × 18 bytes even with 8-digit ids: well under the 65,000-byte record cap. GATT yields sooner to
         // the next urgent record with small pages.
-        val per = if (c.transport.label == "gatt") 32 else 1400
+        val per = if (c.transport.label == "gatt") 200 else 1400
         val pages = maxOf(1, (maxOf(sr.length(), cr.length()) + per - 1) / per)
         for (i in 0 until pages) {
             fun part(a: JSONArray) = JSONArray().apply { for (k in i * per until minOf(a.length(), (i + 1) * per)) put(a.get(k)) }
