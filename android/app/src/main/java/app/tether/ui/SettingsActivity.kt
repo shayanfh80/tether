@@ -13,6 +13,7 @@ import app.tether.helper.LocalMutes
 import app.tether.helper.MicPath
 import app.tether.link.BlePeripheral
 import app.tether.link.Hub
+import app.tether.link.LinkService
 import app.tether.telecom.CallRegistry
 import app.tether.update.UpdateUi
 
@@ -48,6 +49,7 @@ class SettingsActivity : Screen() {
         row(bt, null, Tone.NEUTRAL, getString(R.string.ui_force_gatt), getString(R.string.ui_force_gatt_sub),
             end = toggle(gattOn, getString(R.string.ui_force_gatt)) { on ->
                 BlePeripheral.setForceGatt(this, on)
+                LinkService.running?.let { svc -> Thread { svc.restartBle() }.start() }
                 android.widget.Toast.makeText(this, R.string.ui_force_gatt_restart, android.widget.Toast.LENGTH_SHORT).show()
             })
 

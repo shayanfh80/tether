@@ -279,7 +279,9 @@ class Connection(val transport: Transport, private val keys: Keys, private val l
             Log.i(TAG, "link closed (${transport.label}): $reason")
             val lasted = if (upAt > 0) " after ${(SystemClock.elapsedRealtime() - upAt) / 1000} s" else ""
             val dmg = if (damage.dropped > 0 || damage.lost > 0) " (${damage.dropped} damaged records dropped, ${damage.lost} never arrived)" else ""
-            LinkLog.add("link down ($name, ${transport.label})$lasted: $reason$dmg")
+            val diag = " [q=${queue.size} p=${prio.size}" +
+                (if (transport is GattTransport) " mtu=${transport.mtu} ${transport.txStats()}" else "") + "]"
+            LinkLog.add("link down ($name, ${transport.label})$lasted: $reason$dmg$diag")
             if (!wasUp) { transport.close(); return }
         }
         // We end it (not the iPhone, not a dead link): wake the iPhone app first. A suspended app is not woken for its

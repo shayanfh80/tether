@@ -489,6 +489,7 @@ class BlePeripheral(private val ctx: Context, private val onTransport: (Transpor
     private val gattCallback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             Log.i(TAG, "gatt ${device.address} state=$newState status=$status bond=${device.bondState}")
+            LinkLog.add("gatt ${LinkLog.short(device.address)} state=$newState status=$status bond=${device.bondState}")
             if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) {
                 devices[device.address] = device
                 // 2M PHY roughly halves air time per packet (lower latency, more headroom for audio).
@@ -514,20 +515,22 @@ class BlePeripheral(private val ctx: Context, private val onTransport: (Transpor
             linkParams[device.address] = "interval %.2f ms, latency %d, timeout %d ms".format(interval * 1.25, latency, timeout * 10)
             if (priorities.answered(device.address)) pulseTimer.execute { request(device.address, due = true) }   // a request waited for this answer
             Log.i(TAG, "link ${device.address}: ${linkParams[device.address]}")
+            LinkLog.add("gatt conn ${linkParams[device.address]} status=$status")
         }
 
         override fun onPhyUpdate(device: BluetoothDevice, txPhy: Int, rxPhy: Int, status: Int) = phy(device, txPhy, rxPhy, status)
         override fun onPhyRead(device: BluetoothDevice, txPhy: Int, rxPhy: Int, status: Int) = phy(device, txPhy, rxPhy, status)
 
         private fun phy(device: BluetoothDevice, tx: Int, rx: Int, status: Int) {
-            if (status != BluetoothGatt.GATT_SUCCESS) return
+            if (status != BluetoothGatt.GATT_SUCCESS) { LinkLog.add("gatt phy failed status=$status"); return }
             fun n(p: Int) = when (p) { BluetoothDevice.PHY_LE_2M -> "2M"; BluetoothDevice.PHY_LE_CODED -> "coded"; else -> "1M" }
             val v = if (tx == rx) n(tx) else "tx ${n(tx)} rx ${n(rx)}"
-            if (linkPhy.put(device.address, v) != v) Log.i(TAG, "phy ${device.address}: $v")
+            if (linkPhy.put(device.address, v) != v) { Log.i(TAG, "phy ${device.address}: $v"); LinkLog.add("gatt phy=$v") }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
             Log.i(TAG, "mtu ${device.address} = $mtu")
+            LinkLog.add("gatt mtu=$mtu")
             mtus[device.address] = mtu
             gattPipes[device.address]?.mtu = mtu
         }

@@ -122,7 +122,7 @@ class Hub(private val app: TetherApp) : ConnectionListener {
      *  that SMS sends, reads, deletes and sync share. */
     private val slow = Executors.newSingleThreadExecutor { r -> Thread(r, "hub-slow") }
     /** sms.unread: the Android phone's unread incoming ids; `all` false when capped (then only newer ones are known). */
-    private fun unreadMessage(ids: List<Long>) = Message(T.SMS_UNREAD, JSONObject().put("ids", JSONArray(ids)).put("all", ids.size < 3000))
+    private fun unreadMessage(ids: List<Long>, cap: Int = 3000) = Message(T.SMS_UNREAD, JSONObject().put("ids", JSONArray(ids)).put("all", ids.size < cap))
 
     private fun slowBg(block: () -> Unit) = slow.execute { try { block() } catch (t: Throwable) { Log.e(TAG, "hub task failed", t) } }
     @Volatile var lastSelftest: JSONObject? = null; private set
@@ -537,7 +537,7 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         smsPages.forEachIndexed { i, p ->
             c.send(Message(T.SMS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() })).put("more", i < smsPages.size - 1)), bulk = true)
         }
-        val calls = app.callLog.since(callsSince)
+        val calls = app.callLog.since(callsSince, cap = if (gatt && callsSince <= 0) 100 else 1000)
         val callPages = paginate(calls, weight) { 110 }
         callPages.forEachIndexed { i, p ->
             c.send(Message(T.CALLS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() })).put("more", i < callPages.size - 1)), bulk = true)
@@ -545,8 +545,10 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         val version = app.contacts.version()
         // A full snapshot replaces the client's contacts; omit base64 photos over GATT so sync finishes in seconds.
         val contacts = if (version != null && version != contactsVersion) app.contacts.readAll(withPhotos = !gatt) else null
+        var contactPages = 0
         if (contacts != null) {
             val pages = paginate(contacts, weight) { it.weight() }
+            contactPages = pages.size
             pages.forEachIndexed { i, p ->
                 c.send(Message(T.CONTACTS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() }))
                     .put("more", i < pages.size - 1).put("version", version).put("full", true)), bulk = true)
@@ -555,14 +557,16 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         sendSyncIds(c)
         c.send(Message(T.LISTS, app.lists.json()), bulk = true)
         c.send(Message(T.SMS_SCHEDULED, app.scheduled.json()), bulk = true)
-        app.sms.unreadIds()?.let { c.send(unreadMessage(it), bulk = true) }
+        val unreadCap = if (gatt) 200 else 3000
+        app.sms.unreadIds(cap = unreadCap)?.let { c.send(unreadMessage(it, unreadCap), bulk = true) }
         val contactsStatus = when {
-            contacts != null -> "sent"
+            contacts != null -> "sent (${contacts.size}, ${contactPages}p)"
             version == contactsVersion -> "unchanged"
             else -> "unavailable"
         }
-        Log.i(TAG, "sync: ${sms.size} sms, ${calls.size} calls, contacts $contactsStatus " +
-            "in ${SystemClock.elapsedRealtime() - t0} ms")
+        val summary = "sync(${c.transport.label}): ${sms.size} sms (${smsPages.size}p), ${calls.size} calls (${callPages.size}p), contacts $contactsStatus in ${SystemClock.elapsedRealtime() - t0} ms"
+        Log.i(TAG, summary)
+        LinkLog.add(summary)
     }
 
     private fun sendSyncIds(c: Connection) {
@@ -579,6 +583,7 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         // the next urgent record with small pages.
         val per = if (c.transport.label == "gatt") 200 else 1400
         val pages = maxOf(1, (maxOf(sr.length(), cr.length()) + per - 1) / per)
+        LinkLog.add("sync.ids: ${sr.length()} smsR, ${cr.length()} callR (${pages}p)")
         for (i in 0 until pages) {
             fun part(a: JSONArray) = JSONArray().apply { for (k in i * per until minOf(a.length(), (i + 1) * per)) put(a.get(k)) }
             val b = JSONObject().put("sms", part(sr)).put("calls", part(cr))

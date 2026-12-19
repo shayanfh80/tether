@@ -61,7 +61,12 @@ class L2capTransport(private val socket: BluetoothSocket) : Transport {
     override fun write(bytes: ByteArray) {
         if (closed) throw IOException("closed")
         synchronized(out) {
-            out.write(bytes)
+            var off = 0
+            while (off < bytes.size) {
+                val n = minOf(2048, bytes.size - off)
+                out.write(bytes, off, n)
+                off += n
+            }
             out.flush()
         }
     }
@@ -93,6 +98,14 @@ class GattTransport internal constructor(
     private val sent = ArrayBlockingQueue<Int>(1)
     private val closed = AtomicBoolean(false)
     val isClosed get() = closed.get()
+    @Volatile private var okCount = 0
+    @Volatile private var congCount = 0
+    @Volatile private var err129Count = 0
+    @Volatile private var errOtherCount = 0
+    @Volatile private var timeoutCount = 0
+    @Volatile private var lastStatus = 0
+
+    fun txStats(): String = "ok=$okCount cong=$congCount e129=$err129Count oth=$errOtherCount tmo=$timeoutCount last=$lastStatus"
 
     /** Set by the peripheral: the central started a new session on this GATT connection (its first record). */
     var onPeerRestart: ((ByteArray) -> Unit)? = null
@@ -167,6 +180,7 @@ class GattTransport internal constructor(
         for (part in chunk(bytes, mtu)) {
             var attempt = 0
             while (true) {
+                sent.clear()
                 val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(notificationTimeoutMs)
                 while (!startNotification(part)) {
                     if (System.nanoTime() >= deadline) throw IOException("GATT notification could not be queued")
@@ -175,26 +189,41 @@ class GattTransport internal constructor(
                 val status = sent.poll(notificationTimeoutMs, TimeUnit.MILLISECONDS)
                 if (isClosed) throw IOException("closed")
                 if (status == null) {
+                    timeoutCount++
                     // Android took the chunk but never confirmed it: go on, as this pipe always did (ending the session for a lost
                     // callback costs a reconnect and a sync). A stack that is really stuck refuses the next chunk above.
                     Log.w(TAG, "gatt notify ack timeout")
+                    if (timeoutCount == 1 || timeoutCount % 20 == 0)
+                        runCatching { LinkLog.add("gatt notify ack timeout #$timeoutCount (len=${part.size})") }
                     missedCompletion()
                     break
                 }
-                if (status in DELIVERED) break
+                lastStatus = status
+                if (status == GattCompat.SUCCESS) { okCount++; break }
+                if (status == BluetoothGatt.GATT_CONNECTION_CONGESTED) {
+                    congCount++
+                    if (congCount == 1 || congCount % 50 == 0)
+                        runCatching { LinkLog.add("gatt notify congested #$congCount (len=${part.size})") }
+                    break
+                }
                 // MediaTek BLE stacks can return GATT_INTERNAL_ERROR (129) transiently under heavy bulk TX; back off and retry.
                 if (status == 129 && attempt < 5) {
+                    err129Count++
                     attempt++
                     Log.w(TAG, "gatt notify transient status 129; retrying ($attempt/5)")
+                    if (err129Count == 1 || err129Count % 20 == 0)
+                        runCatching { LinkLog.add("gatt notify status=129 #$err129Count len=${part.size} retry=$attempt") }
                     Thread.sleep(50L * attempt)
                     continue
                 }
+                errOtherCount++
+                runCatching { LinkLog.add("gatt notify failed status=$status len=${part.size}") }
                 throw IOException("GATT notification failed (status $status)")
             }
         }
     }
 
-    @Synchronized private fun missedCompletion() { if (pending == Notification.DATA) pending = null }
+    @Synchronized private fun missedCompletion() { if (pending == Notification.DATA) pending = null; sent.clear() }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
