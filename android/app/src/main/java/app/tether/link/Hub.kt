@@ -530,21 +530,22 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         val t0 = SystemClock.elapsedRealtime()
         val minSmsDate = if (smsSince <= 0) System.currentTimeMillis() - 1L * 24 * 60 * 60 * 1000 else 0L
         val sms = app.sms.since(smsSince, minDateMs = minSmsDate)
-        // Small pages during a call (audio must not wait); larger pages over GATT when idle for fast sync.
+        // Small pages during a call or on MediaTek so BLE buffers never truncate a record mid-stream.
         val gatt = c.transport.label == "gatt"
-        val weight = if (audio.running) 1500 else if (gatt) 4000 else PAGE_WEIGHT
+        val mtk = BlePeripheral.isMediaTek()
+        val weight = if (audio.running || mtk) 1500 else if (gatt) 4000 else PAGE_WEIGHT
         val smsPages = paginate(sms, weight) { 120 + it.body.length * 3 }
         smsPages.forEachIndexed { i, p ->
             c.send(Message(T.SMS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() })).put("more", i < smsPages.size - 1)), bulk = true)
         }
-        val calls = app.callLog.since(callsSince, cap = if (gatt && callsSince <= 0) 100 else 1000)
+        val calls = app.callLog.since(callsSince, cap = if ((gatt || mtk) && callsSince <= 0) 100 else 1000)
         val callPages = paginate(calls, weight) { 110 }
         callPages.forEachIndexed { i, p ->
             c.send(Message(T.CALLS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() })).put("more", i < callPages.size - 1)), bulk = true)
         }
         val version = app.contacts.version()
-        // A full snapshot replaces the client's contacts; omit base64 photos over GATT so sync finishes in seconds.
-        val contacts = if (version != null && version != contactsVersion) app.contacts.readAll(withPhotos = !gatt) else null
+        // A full snapshot replaces the client's contacts; omit base64 photos on GATT/MediaTek so sync finishes in < 1 s.
+        val contacts = if (version != null && version != contactsVersion) app.contacts.readAll(withPhotos = !gatt && !mtk) else null
         var contactPages = 0
         if (contacts != null) {
             val pages = paginate(contacts, weight) { it.weight() }

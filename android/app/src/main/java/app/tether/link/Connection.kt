@@ -62,6 +62,7 @@ class Connection(val transport: Transport, private val keys: Keys, private val l
     @Volatile var lastAction = 0L
 
     private class Item(val channel: Int, val payload: ByteArray, val audio: Boolean,
+                       val type: String = "",
                        val raw: Record? = null, val bulk: Boolean = false, val pauseBulkAfter: Boolean = false,
                        val at: Long = SystemClock.elapsedRealtime(),
                        val atNs: Long = System.nanoTime())
@@ -85,7 +86,7 @@ class Connection(val transport: Transport, private val keys: Keys, private val l
     fun send(m: Message, bulk: Boolean = false) {
         if (state != State.UP) return
         val b = fits(m) ?: return
-        queue.put(Item(Proto.CH_CONTROL, b, false, bulk = bulk))
+        queue.put(Item(Proto.CH_CONTROL, b, false, type = m.t, bulk = bulk))
     }
 
     /** A record body holds at most 65534 bytes: an oversized message is dropped with a log line, never sent
@@ -129,6 +130,7 @@ class Connection(val transport: Transport, private val keys: Keys, private val l
                 // Start the pause after the call state goes out, even if a slow record held up the ring.
                 if (it.pauseBulkAfter) bulkPausedUntil = SystemClock.elapsedRealtime() + CALL_SETUP_BULK_PAUSE_MS
                 if (it.audio) audioDelay.written((System.nanoTime() - it.atNs) / 1e6)
+                else if (it.bulk && BlePeripheral.isMediaTek()) Thread.sleep(5)
             }
         } catch (e: Exception) {
             close("write failed: ${e.message}")
@@ -279,7 +281,8 @@ class Connection(val transport: Transport, private val keys: Keys, private val l
             Log.i(TAG, "link closed (${transport.label}): $reason")
             val lasted = if (upAt > 0) " after ${(SystemClock.elapsedRealtime() - upAt) / 1000} s" else ""
             val dmg = if (damage.dropped > 0 || damage.lost > 0) " (${damage.dropped} damaged records dropped, ${damage.lost} never arrived)" else ""
-            val diag = " [q=${queue.size} p=${prio.size}" +
+            val topQ = if (queue.isNotEmpty()) queue.groupingBy { it.type }.eachCount().entries.sortedByDescending { it.value }.take(3).joinToString(",") { "${it.key}:${it.value}" } else ""
+            val diag = " [q=${queue.size}${if (topQ.isNotEmpty()) "($topQ)" else ""} p=${prio.size}" +
                 (if (transport is GattTransport) " mtu=${transport.mtu} ${transport.txStats()}" else "") + "]"
             LinkLog.add("link down ($name, ${transport.label})$lasted: $reason$dmg$diag")
             if (!wasUp) { transport.close(); return }

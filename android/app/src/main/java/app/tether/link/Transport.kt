@@ -38,6 +38,9 @@ class L2capTransport(private val socket: BluetoothSocket) : Transport {
     @Volatile private var closed = false
 
     override fun start(onBytes: (ByteArray, Int) -> Unit, onClosed: () -> Unit) {
+        val mps = runCatching { socket.maxTransmitPacketSize }.getOrDefault(-1)
+        val mrps = runCatching { socket.maxReceivePacketSize }.getOrDefault(-1)
+        LinkLog.add("l2cap open mps=$mps mrps=$mrps")
         Thread({
             // Uplink audio is decoded on this thread (Connection → Hub.onAudio): audio priority.
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
@@ -50,7 +53,10 @@ class L2capTransport(private val socket: BluetoothSocket) : Transport {
                     if (n > 0) onBytes(buf, n)
                 }
             } catch (e: IOException) {
-                if (!closed) Log.i(TAG, "l2cap read ended: ${e.message}")
+                if (!closed) {
+                    Log.i(TAG, "l2cap read ended: ${e.message}")
+                    LinkLog.add("l2cap read ended: ${e.message}")
+                }
             } finally {
                 close()
                 onClosed()
@@ -60,14 +66,24 @@ class L2capTransport(private val socket: BluetoothSocket) : Transport {
 
     override fun write(bytes: ByteArray) {
         if (closed) throw IOException("closed")
-        synchronized(out) {
-            var off = 0
-            while (off < bytes.size) {
-                val n = minOf(2048, bytes.size - off)
-                out.write(bytes, off, n)
-                off += n
+        val mps = runCatching { socket.maxTransmitPacketSize }.getOrDefault(0)
+        // Stay within a single BLE DLE / L2CAP SDU chunk so MediaTek's CoC stack does not truncate records mid-stream.
+        val step = if (mps > 0) minOf(mps, 244) else 244
+        val pace = bytes.size > 512
+        try {
+            synchronized(out) {
+                var off = 0
+                while (off < bytes.size) {
+                    val n = minOf(step, bytes.size - off)
+                    out.write(bytes, off, n)
+                    out.flush()
+                    off += n
+                    if (pace && off < bytes.size) Thread.sleep(1)
+                }
             }
-            out.flush()
+        } catch (e: IOException) {
+            if (!closed) LinkLog.add("l2cap write failed (len=${bytes.size}): ${e.message}")
+            throw e
         }
     }
 
@@ -90,8 +106,8 @@ class GattTransport internal constructor(
     private val notify: (ByteArray) -> Int,
     private val notificationTimeoutMs: Long = 2_000,
 ) : Transport {
-    constructor(server: BluetoothGattServer, device: BluetoothDevice, tx: BluetoothGattCharacteristic) :
-        this(device.address, { bytes -> GattCompat.notify(server, device, tx, bytes) })
+    constructor(server: BluetoothGattServer, device: BluetoothDevice, tx: BluetoothGattCharacteristic, notificationTimeoutMs: Long = 2_000) :
+        this(device.address, { bytes -> GattCompat.notify(server, device, tx, bytes) }, notificationTimeoutMs)
 
     override val label = "gatt"
     @Volatile var mtu = 23

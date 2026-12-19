@@ -44,8 +44,7 @@ class BlePeripheral(private val ctx: Context, private val onTransport: (Transpor
 
         fun forceGatt(ctx: Context): Boolean {
             val prefs = ctx.getSharedPreferences("app", Context.MODE_PRIVATE)
-            return if (prefs.contains(PREF_FORCE_GATT)) prefs.getBoolean(PREF_FORCE_GATT, false)
-            else isMediaTek()
+            return prefs.getBoolean(PREF_FORCE_GATT, false)
         }
 
         fun setForceGatt(ctx: Context, on: Boolean) {
@@ -476,7 +475,7 @@ class BlePeripheral(private val ctx: Context, private val onTransport: (Transpor
     /** A new GATT pipe (and session) for this central; an older pipe of the same central is closed first. */
     private fun openPipe(s: BluetoothGattServer, device: BluetoothDevice): GattTransport {
         gattPipes.remove(device.address)?.close()
-        val t = GattTransport(s, device, txChar!!)
+        val t = GattTransport(s, device, txChar!!, notificationTimeoutMs = if (isMediaTek()) 500 else 2_000)
         t.mtu = mtus[device.address] ?: 23
         pipeOnLe[device.address] = device.address in leLinks
         t.onPeerRestart = { first -> openPipe(s, device).received(first) }
